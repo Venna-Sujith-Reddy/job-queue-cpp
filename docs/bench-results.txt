@@ -1,0 +1,22 @@
+# arm64 macOS, , 2026-12-09
+job-queue benchmarks (10 hardware threads)
+
+[durability cost: single producer, ~110B payload]
+  enqueue  fsync=never            n=200000      321833 jobs/s   (3.1 us/job)
+  enqueue  fsync=interval(50ms)   n=200000      305350 jobs/s   (3.3 us/job)
+  enqueue  fsync=always           n=300            291 jobs/s   (3433.9 us/job)
+  enqueue  fsync=always batch=10    n=20000         2542 jobs/s   (393.5 us/job)
+  enqueue  fsync=always batch=100   n=20000        24578 jobs/s   (40.7 us/job)
+  enqueue  fsync=always batch=1000  n=20000       181974 jobs/s   (5.5 us/job)
+
+[dispatch + ack throughput, no disk]
+  dispatch+ack in-memory consumers=1  n=200000     6113933 jobs/s
+  dispatch+ack in-memory consumers=2  n=200000     2648852 jobs/s
+  dispatch+ack in-memory consumers=4  n=200000      947942 jobs/s
+  dispatch+ack in-memory consumers=8  n=200000      661263 jobs/s
+
+[recovery]
+  recovery of 100000 pending jobs from WAL: 183 ms (100000 records replayed)
+
+[latency]
+  wake-up latency (blocked consumer, enqueue -> dispatch): p50=4 us p99=10 us
