@@ -1,4 +1,8 @@
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+#include <csignal>
 
 #include <atomic>
 #include <cstdio>
@@ -452,6 +456,53 @@ TEST(wal_corrupt_record_stops_replay_at_that_point) {
   auto q = JobQueue::open(o);
   CHECK(q->recovery_info().truncated_tail);
   CHECK_EQ(q->recovery_info().jobs_recovered, uint64_t(1));
+}
+
+TEST(wal_failed_write_does_not_hide_later_acknowledged_jobs) {
+  // A write that fails half way (disk full, file size limit) leaves a partial
+  // record on disk. If the next successful append lands after that garbage,
+  // replay stops at the garbage and silently drops every acknowledged job
+  // written after it. The WAL must roll the partial record back.
+  TempDir d;
+  QueueOptions o;
+  o.wal_path = d.file("q.wal");
+  o.fsync = FsyncMode::Never;
+  {
+    auto q = JobQueue::open(o);
+    CHECK(q->enqueue(req("t", "before")).status == Status::Ok);
+
+    struct stat st {};
+    CHECK(::stat(o.wal_path.c_str(), &st) == 0);
+    rlimit old {};
+    CHECK(::getrlimit(RLIMIT_FSIZE, &old) == 0);
+    auto prev_handler = std::signal(SIGXFSZ, SIG_IGN);
+    rlimit tight = old;
+    tight.rlim_cur = static_cast<rlim_t>(st.st_size) + 16;  // room for part of one record
+    CHECK(::setrlimit(RLIMIT_FSIZE, &tight) == 0);
+
+    auto failed = q->enqueue(req("t", std::string(200, 'x')));
+
+    CHECK(::setrlimit(RLIMIT_FSIZE, &old) == 0);
+    std::signal(SIGXFSZ, prev_handler);
+    CHECK(failed.status == Status::IoError);
+
+    // The partial bytes must be gone, so the log ends on a record boundary.
+    struct stat after {};
+    CHECK(::stat(o.wal_path.c_str(), &after) == 0);
+    CHECK_EQ(after.st_size, st.st_size);
+
+    CHECK(q->enqueue(req("t", "after")).status == Status::Ok);
+  }
+  auto q = JobQueue::open(o);
+  CHECK(!q->recovery_info().truncated_tail);
+  CHECK_EQ(q->recovery_info().jobs_recovered, uint64_t(2));
+  auto j1 = q->try_dequeue();
+  auto j2 = q->try_dequeue();
+  CHECK(j1 && j2);
+  if (j1 && j2) {
+    CHECK_EQ(j1->payload, std::string("before"));
+    CHECK_EQ(j2->payload, std::string("after"));
+  }
 }
 
 TEST(wal_compaction_shrinks_log_and_preserves_state) {

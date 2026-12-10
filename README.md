@@ -20,7 +20,7 @@ Design rationale, trade-offs and a scaling analysis: **[docs/DESIGN.md](docs/DES
 ## Build & run
 
 ```bash
-make test      # 28 unit/integration tests
+make test      # 29 unit/integration tests
 make tsan      # same tests under ThreadSanitizer
 make asan      # same tests under AddressSanitizer + UBSan
 make crash     # SIGKILL a writer 8x at random moments; verify no acknowledged enqueue is lost
@@ -72,7 +72,7 @@ handler are dead-lettered.
 From `make test`, `make tsan`, `make asan`, `make crash` and `make bench` on an
 Apple-silicon laptop (full output in [docs/bench-results.txt](docs/bench-results.txt)):
 
-* 28/28 tests pass, also clean under ThreadSanitizer and ASan+UBSan.
+* 29/29 tests pass, also clean under ThreadSanitizer and ASan+UBSan.
 * **Crash safety:** across repeated `kill -9` rounds, zero acknowledged enqueues were lost (`make crash`).
 * **Durability is expensive, batching fixes it** (`fsync=always` uses `F_FULLFSYNC` on macOS, a real flush):
 

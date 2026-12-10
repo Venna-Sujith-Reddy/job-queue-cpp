@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <sys/types.h>
 #include <string>
 #include <thread>
 #include <vector>
@@ -44,6 +45,9 @@ class Wal {
             std::string* error);
 
   // Appends one record (body must not contain '\n'). Durability per FsyncMode.
+  // If a write fails part way, the partial record is cut off again so the log
+  // always ends on a record boundary. If that cut (or an fsync) fails, the WAL
+  // refuses all further appends rather than risk losing acknowledged records.
   bool append(const std::string& body, std::string* error);
   // Appends several records with a single write and a single fsync (group
   // commit): the cost of durability is paid once per batch, not per record.
@@ -58,6 +62,7 @@ class Wal {
 
  private:
   bool write_all(int fd, const char* data, size_t len, std::string* error);
+  bool rollback_to(off_t offset);
   void sync_loop();
 
   std::string path_;
@@ -65,6 +70,7 @@ class Wal {
   int64_t interval_ms_;
   int fd_ = -1;
   uint64_t record_count_ = 0;
+  bool failed_ = false;  // set when the log can no longer be trusted for appends
 
   std::mutex sync_mu_;
   std::condition_variable sync_cv_;

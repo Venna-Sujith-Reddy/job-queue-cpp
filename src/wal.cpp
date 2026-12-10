@@ -181,15 +181,43 @@ bool Wal::append(const std::string& body, std::string* error) {
   return append_batch({body}, error);
 }
 
+bool Wal::rollback_to(off_t offset) {
+  if (::ftruncate(fd_, offset) == 0) return true;
+  failed_ = true;
+  return false;
+}
+
 bool Wal::append_batch(const std::vector<std::string>& bodies, std::string* error) {
+  if (failed_) {
+    if (error) *error = "wal is unusable after an earlier I/O error that could not be rolled back";
+    return false;
+  }
   std::string buf;
   for (const auto& b : bodies) buf += frame(b);
-  if (!write_all(fd_, buf.data(), buf.size(), error)) return false;
-  record_count_ += bodies.size();
+
+  // Remember where this batch starts. If the write fails part way, the bytes
+  // already written are a torn record; replay stops at a torn record, so any
+  // later successful append would be hidden behind it and lost on restart.
+  // Cutting the file back to `start` keeps the log ending on a record
+  // boundary. Callers serialise appends, so the end of file is stable here.
+  const off_t start = ::lseek(fd_, 0, SEEK_END);
+  if (start < 0) {
+    if (error) *error = errno_msg("lseek " + path_);
+    return false;
+  }
+  if (!write_all(fd_, buf.data(), buf.size(), error)) {
+    if (!rollback_to(start) && error) *error += "; rollback failed, wal disabled";
+    return false;
+  }
   switch (mode_) {
     case FsyncMode::Always:
       if (durable_sync(fd_) != 0) {
         if (error) *error = errno_msg("fsync");
+        // The caller is told this batch failed, so it must not come back on
+        // replay. After a failed fsync the kernel may already have dropped
+        // the dirty pages, so the log can no longer be trusted for new writes.
+        rollback_to(start);
+        failed_ = true;
         return false;
       }
       break;
@@ -199,6 +227,7 @@ bool Wal::append_batch(const std::vector<std::string>& bodies, std::string* erro
     case FsyncMode::Never:
       break;
   }
+  record_count_ += bodies.size();
   return true;
 }
 

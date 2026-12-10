@@ -157,7 +157,7 @@ priority. Those force a single sequencer, which is why step 3 trades them away.
 | Worker hangs | Lease expires, job retried; the late ack is rejected by fencing |
 | Handler throws | Treated as a retryable failure |
 | Poison job | Bounded by `max_attempts`, then dead-lettered; replay with `requeue_dead` |
-| Disk full / write error | Operation returns `IoError`, in-memory state is unchanged |
+| Disk full / write error | Operation returns `IoError`, in-memory state is unchanged, and the partial record is cut off so later writes still replay. If that cut or an fsync fails, the WAL refuses further writes |
 | Retry storm | Exponential backoff + jitter |
 | Producer flood | `RateLimited` at enqueue |
 | Clock jumps backwards | Token buckets ignore negative elapsed time; schedules are wall-clock based (a large forward jump makes delayed jobs due early; a backward jump delays them) |
